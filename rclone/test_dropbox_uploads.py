@@ -71,9 +71,12 @@ def record(event):
                             'pid': os.getpid(), 'args': sys.argv[1:]}) + '\\n')
 record('start')
 time.sleep(float(os.environ.get('TEST_UPLOAD_SECONDS', '0.1')))
-sys.stderr.write(os.environ.get('TEST_UPLOAD_OUTPUT', ''))
+# The upload pass (async batches) can be given its own result.
+upload_pass = '--dropbox-batch-mode' in sys.argv
+prefix = 'TEST_ASYNC_' if upload_pass and 'TEST_ASYNC_EXIT' in os.environ else 'TEST_UPLOAD_'
+sys.stderr.write(os.environ.get(prefix + 'OUTPUT', ''))
 record('end')
-raise SystemExit(int(os.environ.get('TEST_UPLOAD_EXIT', '0')))
+raise SystemExit(int(os.environ.get(prefix + 'EXIT', '0')))
 """)
         self.make_executable("redis-cli", """#!/usr/bin/python3
 import sys
@@ -97,11 +100,14 @@ Path(sys.argv[2]).write_text('fake redis snapshot')
                 pass
             proc.communicate(timeout=5)
 
-    def launch(self, command, job, seconds="0.1", exit_code="0", output=""):
+    def launch(self, command, job, seconds="0.1", exit_code="0", output="",
+               async_exit=None, async_output=""):
         env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}",
                    TEST_EVENTS=str(self.events), TEST_JOB=job,
                    TEST_UPLOAD_SECONDS=seconds, TEST_UPLOAD_EXIT=exit_code,
                    TEST_UPLOAD_OUTPUT=output)
+        if async_exit is not None:
+            env.update(TEST_ASYNC_EXIT=async_exit, TEST_ASYNC_OUTPUT=async_output)
         proc = subprocess.Popen(command, env=env, text=True, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, start_new_session=True)
         self.processes.append(proc)
@@ -145,19 +151,31 @@ Path(sys.argv[2]).write_text('fake redis snapshot')
         self.finish(production)
         self.finish(database)
         events = self.recorded()
+        # Each job: an upload pass, then a check pass, both inside its turn on the lock.
         self.assertEqual([(e["job"], e["event"]) for e in events], [
             ("production", "start"), ("production", "end"),
+            ("production", "start"), ("production", "end"),
+            ("database", "start"), ("database", "end"),
             ("database", "start"), ("database", "end"),
         ])
-        for event in events[::2]:
+        starts = events[::2]
+        for index, event in enumerate(starts):
             args = event["args"]
             for flag, value in (("--bwlimit", "1M"), ("--transfers", "1"), ("--checkers", "2")):
                 self.assertEqual(args[args.index(flag) + 1], value)
+            self.assertIn("--no-update-modtime", args)
             archive = args[args.index("--backup-dir") + 1]
             self.assertTrue(archive.startswith("dropbox:farm/_archive/"))
-        self.assertIn("--track-renames", events[0]["args"])
-        self.assertIn("--exclude-from", events[0]["args"])
-        db_args = events[2]["args"]
+            if index % 2 == 0:
+                self.assertEqual(args[args.index("--dropbox-batch-mode") + 1], "async")
+                self.assertEqual(args[args.index("--dropbox-batch-size") + 1], "100")
+            else:
+                self.assertNotIn("--dropbox-batch-mode", args)
+            self.assertEqual(args[1:3], starts[index - index % 2]["args"][1:3])
+        self.assertIn("--track-renames", starts[0]["args"])
+        self.assertIn("--exclude-from", starts[0]["args"])
+        self.assertIn("--track-renames", starts[1]["args"])
+        db_args = starts[2]["args"]
         exclusions = [db_args[i + 1] for i, value in enumerate(db_args) if value == "--exclude"]
         self.assertEqual(exclusions, ['/.incomplete-*/**', '/.backup-archive-*', '/.backup.lock', '/backup_*/**'])
         self.assertTrue((self.root / "production.stamp").exists())
@@ -165,21 +183,22 @@ Path(sys.argv[2]).write_text('fake redis snapshot')
 
     def test_library_thumbnails_get_their_own_upload_once_the_folder_exists(self):
         self.finish(self.script("production-to-dropbox.sh", "production"))
-        self.assertEqual(len([e for e in self.recorded() if e["event"] == "start"]), 1,
-                         "no thumbnail folder yet: only the production tree is uploaded")
+        self.assertEqual(len([e for e in self.recorded() if e["event"] == "start"]), 2,
+                         "no thumbnail folder yet: only the production tree is uploaded (two passes)")
         self.events.unlink()
         (self.root / "thumbnails").mkdir()
         (self.root / "thumbnails" / "ch-billy-0123456789ab-512.webp").write_text("fixture")
         self.finish(self.script("production-to-dropbox.sh", "production"))
         starts = [e["args"] for e in self.recorded() if e["event"] == "start"]
-        self.assertEqual(len(starts), 2)
-        self.assertEqual(starts[1][1:3],
-                         [str(self.root / "thumbnails"), "dropbox:farm/library-thumbnails"])
-        archive = starts[1][starts[1].index("--backup-dir") + 1]
-        self.assertTrue(archive.startswith("dropbox:farm/_archive/"))
-        self.assertTrue(archive.endswith("/_library-thumbnails"))
-        self.assertEqual(starts[1][starts[1].index("--bwlimit") + 1], "1M")
-        self.assertNotIn("--exclude-from", starts[1])
+        self.assertEqual(len(starts), 4)
+        for thumbnails in starts[2:]:
+            self.assertEqual(thumbnails[1:3],
+                             [str(self.root / "thumbnails"), "dropbox:farm/library-thumbnails"])
+            archive = thumbnails[thumbnails.index("--backup-dir") + 1]
+            self.assertTrue(archive.startswith("dropbox:farm/_archive/"))
+            self.assertTrue(archive.endswith("/_library-thumbnails"))
+            self.assertEqual(thumbnails[thumbnails.index("--bwlimit") + 1], "1M")
+            self.assertNotIn("--exclude-from", thumbnails)
 
     def test_failed_upload_does_not_advance_either_success_stamp(self):
         for script, name in (("production-to-dropbox.sh", "production"),
@@ -204,7 +223,7 @@ Path(sys.argv[2]).write_text('fake redis snapshot')
         (self.root / "thumbnails").mkdir()
         self.finish(self.script("production-to-dropbox.sh", "production",
                                 exit_code="1", output=TEMPORARY_LOG))
-        self.assertEqual(len([e for e in self.recorded() if e["event"] == "start"]), 2)
+        self.assertEqual(len([e for e in self.recorded() if e["event"] == "start"]), 4)
 
     def test_unrecognised_or_non_server_errors_still_fail(self):
         stamp = self.root / "production.stamp"
@@ -239,7 +258,36 @@ Path(sys.argv[2]).write_text('fake redis snapshot')
         timed_out = self.helper("slow", "0.1s", seconds="3")
         self.finish(timed_out, expected=124)
         self.assertFalse((self.root / "slow.stamp").exists())
+        self.assertEqual([e["job"] for e in self.recorded() if e["event"] == "start"], ["slow"],
+                         "a timed-out upload pass is not followed by a check pass")
         self.finish(self.helper("next", "2s"))
+
+    def test_the_check_pass_decides_after_upload_pass_errors(self):
+        # 2026-11-28 shape: batch commits refused, then a clean confirming sync.
+        refused = ("2026/11/28 06:41:09 ERROR : a.json: Failed to copy: upload failed: batch upload "
+                   "failed: upload failed: too_many_write_operations\n")
+        for script, name in (("production-to-dropbox.sh", "production"),
+                             ("databases-to-dropbox.sh", "database")):
+            with self.subTest(job=name):
+                output = self.finish(self.script(script, name, async_exit="1", async_output=refused))
+                self.assertIn("Upload pass ended with errors (exit 1); the check pass retries them", output)
+                self.assertIn("Dropbox", output)
+                self.assertTrue((self.root / f"{name}.stamp").exists())
+
+    def test_a_fatal_upload_pass_fails_without_a_check_pass(self):
+        output = self.finish(self.script("production-to-dropbox.sh", "production",
+                                         async_exit="7"), expected=7)
+        self.assertIn("ERROR: Dropbox upload failed (exit 7", output)
+        self.assertEqual(len([e for e in self.recorded() if e["event"] == "start"]), 1)
+        self.assertFalse((self.root / "production.stamp").exists())
+
+    def test_check_pass_errors_still_use_the_skip_rules(self):
+        stamp = self.root / "production.stamp"
+        stamp.write_text("previous success")
+        output = self.finish(self.script("production-to-dropbox.sh", "production",
+                                         async_exit="0", exit_code="1", output=TEMPORARY_LOG))
+        self.assertIn("WARNING: Dropbox upload skipped 4 item(s)", output)
+        self.assertEqual(stamp.read_text(), "previous success")
 
     def test_surviving_upload_retains_lock_after_wrapper_is_killed(self):
         first = self.helper("first", "3s", seconds="0.6")
@@ -248,8 +296,10 @@ Path(sys.argv[2]).write_text('fake redis snapshot')
         second = self.helper("second", "2s")
         self.finish(second)
         self.finish(first, expected=-signal.SIGKILL)
+        # The killed wrapper never starts its check pass; the surviving upload keeps the lock.
         self.assertEqual([(e["job"], e["event"]) for e in self.recorded()], [
             ("first", "start"), ("first", "end"),
+            ("second", "start"), ("second", "end"),
             ("second", "start"), ("second", "end"),
         ])
 

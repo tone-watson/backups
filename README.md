@@ -83,6 +83,24 @@ SSH/NFS traffic on the Wi-Fi-only server. The limit is deliberately conservative
 validate latency and backup completion before raising it in
 `rclone/dropbox-common.sh`. Do not delete the lock file while jobs are running.
 
+**Two passes per upload.** Dropbox limits write operations per account, and with
+one transfer rclone's default (`sync`) batching commits every file on its own, so a
+folder of small files hits `too_many_write_operations` and crawls. Each upload
+therefore runs `rclone sync` twice with the same budget: an **upload pass** that
+commits in `async` batches of up to 100 files (rclone does not confirm those
+commits), then a **check pass** in the default mode that confirms every file and
+re-uploads whatever a batch dropped. A healthy check pass takes minutes (one hour
+limit). Only the check pass decides success, skip or failure; an upload pass that
+reaches its time limit or fails fatally fails the run without one.
+
+**`--no-update-modtime`.** Dropbox can change a file's date only by deleting and
+re-uploading it. Without this flag rclone archived and re-uploaded every file whose
+content matched but whose date did not, which includes every file `--track-renames`
+moves server-side. From 2026-11-26 to 2026-11-28 that looped over the 87k Noise Sim
+cache files of `genesis/pre/shots/test_fluid` after `tone_intro` was renamed to
+`genesis`: every run hit its six-hour limit and the heartbeat stopped. Matching files
+now keep their Dropbox date.
+
 The lock covers manual script runs as well as both systemd services. Waiting jobs
 are not silently skipped. Systemd does not create another instance of the same
 service for timer ticks that occur while that service is already running.
@@ -110,14 +128,15 @@ or a run with no recognisable error lines still fails the unit. The classifier i
 `classify_rclone_errors` in `rclone/dropbox-common.sh`. Monitor the off-box
 heartbeat; the cap does not establish that Wi-Fi driver crashes are fixed.
 
-Existing services execute the repository scripts directly, so cap and lock changes
-apply to the next run without a release or service restart. Install the updated
-timeout policy once, before the next run (an active service must finish before
-replacing its timeout assumptions):
+The services run the live release in `/opt/farm/backups/current`
+([live release](docs/live-release.md)), so script, cap and lock changes apply to the
+next run after `farm release` (which deploys them); a running upload keeps the
+release it started with. Install the updated timeout policy once, before the next
+run (an active service must finish before replacing its timeout assumptions):
 
 ```bash
-sudo install -m 0644 /srv/farm/sys/backups/systemd/farm-dropbox-sync.service /etc/systemd/system/farm-dropbox-sync.service
-sudo install -m 0644 /srv/farm/sys/backups/systemd/farm-dropbox-db-sync.service /etc/systemd/system/farm-dropbox-db-sync.service
+sudo install -m 0644 /opt/farm/backups/current/systemd/farm-dropbox-sync.service /etc/systemd/system/farm-dropbox-sync.service
+sudo install -m 0644 /opt/farm/backups/current/systemd/farm-dropbox-db-sync.service /etc/systemd/system/farm-dropbox-db-sync.service
 sudo systemctl daemon-reload
 systemctl show farm-dropbox-sync.service farm-dropbox-db-sync.service -p Id -p TimeoutStartUSec
 ```

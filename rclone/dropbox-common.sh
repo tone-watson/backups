@@ -52,20 +52,46 @@ classify_rclone_errors() {
         END { settle(); print temporary + 0, other + 0 }'
 }
 
+# Flags every Dropbox upload shares. --no-update-modtime: Dropbox can change a
+# file's date only by deleting and re-uploading it, so after a server-side rename
+# (--track-renames) or a touched file rclone would archive the copy and upload it
+# again. On 2026-11-26..28 that looped over the 87k Noise Sim cache files of a
+# renamed episode folder (tone_intro -> genesis) and every run hit the time limit.
+DROPBOX_FLAGS=(--bwlimit 1M --transfers 1 --checkers 2 --fast-list --no-update-modtime --log-level INFO)
+# The check pass normally takes minutes; it only uploads what a batch missed.
+DROPBOX_CHECK_LIMIT="${DROPBOX_CHECK_LIMIT:-1h}"
+
+# Upload in two passes. Dropbox limits write operations per account, and with one
+# transfer the default (sync) batching commits every file on its own, so folders of
+# small files hit too_many_write_operations and crawl. The upload pass commits in
+# async batches of up to 100 files, which rclone does not confirm; the check pass
+# then syncs again in the default mode, confirming every file and re-uploading any
+# a batch dropped. Only the check pass decides success, skip or failure.
 run_dropbox_upload() {
     local duration="$1"
     shift
     local status capture temporary other
 
     echo "Dropbox upload budget: 1 MiB/s, one transfer, time limit $duration"
+    echo "Upload pass: commits in batches of up to 100 files"
+    if timeout --kill-after=1m "$duration" rclone sync "$@" "${DROPBOX_FLAGS[@]}" \
+        --dropbox-batch-mode async --dropbox-batch-size 100 2>&1; then
+        :
+    else
+        status=$?
+        # Errors (1, or 5 for temporary ones) are retried by the check pass; a time
+        # limit (124, or 137 after the kill), a usage error or a fatal error fails now.
+        if [ "$status" -ne 1 ] && [ "$status" -ne 5 ]; then
+            echo "ERROR: Dropbox upload failed (exit $status; 124 means time limit reached)"
+            return "$status"
+        fi
+        echo "Upload pass ended with errors (exit $status); the check pass retries them"
+    fi
 
+    echo "Check pass: confirming every file (time limit $DROPBOX_CHECK_LIMIT)"
     capture="$(mktemp)"
-    if timeout --kill-after=1m "$duration" rclone sync "$@" \
-        --bwlimit 1M \
-        --transfers 1 \
-        --checkers 2 \
-        --fast-list \
-        --log-level INFO 2>&1 | tee "$capture"; then
+    if timeout --kill-after=1m "$DROPBOX_CHECK_LIMIT" rclone sync "$@" "${DROPBOX_FLAGS[@]}" \
+        2>&1 | tee "$capture"; then
         rm -f "$capture"
         return 0
     else
