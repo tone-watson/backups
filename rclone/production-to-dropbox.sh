@@ -24,6 +24,8 @@ REMOTE_NAME="dropbox"
 DEST_ROOT="${REMOTE_NAME}:farm"
 DEST="${DEST_ROOT}/production"
 THUMBNAILS_DEST="${DEST_ROOT}/library-thumbnails"
+PUBLISHED_SRC="/srv/farm/audio/libraries"
+PUBLISHED_DEST="${DEST_ROOT}/published-libraries"
 ARCHIVE="${DEST_ROOT}/_archive/$(date +%Y-%m-%d)"
 LOG="/var/log/farm-dropbox-sync.log"
 STAMP="/srv/farm/logs/farm-dropbox-sync.stamp"
@@ -58,6 +60,15 @@ run_dropbox_upload 6h "$SRC" "$DEST" \
 if [ -d "$THUMBNAILS_SRC" ]; then
     run_dropbox_upload 30m "$THUMBNAILS_SRC" "$THUMBNAILS_DEST" \
         --backup-dir "${ARCHIVE}/_library-thumbnails"
+fi
+
+# Published libraries (sys/api docs/libraries) hold the sounds Flooder publishes for Chaos and
+# every other app, as hard links to generated audio under /srv/farm/assets, which nothing else
+# backs up. The API creates the folder on first publish; skip until it exists.
+if [ -d "$PUBLISHED_SRC" ]; then
+    run_dropbox_upload 2h "$PUBLISHED_SRC" "$PUBLISHED_DEST" \
+        --exclude "/.lock" --exclude "**/.library.json.tmp" \
+        --backup-dir "${ARCHIVE}/_published-libraries"
 fi
 
 if [ "$DROPBOX_UPLOAD_SKIPPED" -eq 1 ]; then

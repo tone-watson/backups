@@ -48,6 +48,7 @@ class DropboxUploadTests(unittest.TestCase):
             for old, new in {
                 "/srv/farm/logs/farm-dropbox-upload.lock": str(self.lock),
                 "/srv/farm/assets/images/library": str(self.root / "thumbnails"),
+                "/srv/farm/audio/libraries": str(self.root / "published"),
                 "/srv/farm/production": str(self.source),
                 "/var/backups/data/databases": str(self.source),
                 "/var/log/farm-dropbox-sync.log": str(self.root / "production.log"),
@@ -180,6 +181,24 @@ Path(sys.argv[2]).write_text('fake redis snapshot')
         self.assertEqual(exclusions, ['/.incomplete-*/**', '/.backup-archive-*', '/.backup.lock', '/backup_*/**'])
         self.assertTrue((self.root / "production.stamp").exists())
         self.assertTrue((self.root / "database.stamp").exists())
+
+    def test_published_libraries_get_their_own_upload_once_the_folder_exists(self):
+        self.finish(self.script("production-to-dropbox.sh", "production"))
+        self.assertEqual(len([e for e in self.recorded() if e["event"] == "start"]), 2,
+                         "no published libraries yet: only the production tree is uploaded")
+        self.events.unlink()
+        (self.root / "published" / "0123456789abcdef0123456789abcdef").mkdir(parents=True)
+        (self.root / "published" / "0123456789abcdef0123456789abcdef" / "library.json").write_text("{}")
+        self.finish(self.script("production-to-dropbox.sh", "production"))
+        starts = [e["args"] for e in self.recorded() if e["event"] == "start"]
+        self.assertEqual(len(starts), 4)
+        for published in starts[2:]:
+            self.assertEqual(published[1:3],
+                             [str(self.root / "published"), "dropbox:farm/published-libraries"])
+            archive = published[published.index("--backup-dir") + 1]
+            self.assertTrue(archive.startswith("dropbox:farm/_archive/"))
+            self.assertTrue(archive.endswith("/_published-libraries"))
+            self.assertIn("/.lock", published)
 
     def test_library_thumbnails_get_their_own_upload_once_the_folder_exists(self):
         self.finish(self.script("production-to-dropbox.sh", "production"))

@@ -11,6 +11,7 @@ This component handles the **big, irreplaceable creative work** and **offsite** 
 | Databases (`/data/databases`) | local `/var/backups`, daily | **`sys/dbops`** |
 | Creative work (`/srv/farm/production`, 138 GB) → Dropbox | offsite | **this repo** (`rclone/`) |
 | Library thumbnails (`/srv/farm/assets/images/library`) → Dropbox | offsite, same job | **this repo** (`rclone/`) |
+| Published sound libraries (`/srv/farm/audio/libraries`) → Dropbox | offsite, same job | **this repo** (`rclone/`) |
 | Config-as-code snapshot (box identity) | local `/var/backups/config-snapshot`, daily | **`config/`** (`config/snapshot.sh`) |
 | External-drive disaster recovery | prepared; real-drive acceptance pending | [`recovery/README.md`](recovery/README.md), [`recovery/RESTORE.md`](recovery/RESTORE.md) |
 
@@ -33,6 +34,12 @@ for current status, capacity planning and the remaining operator checks.
 up. Once it exists, the same job uploads it to `dropbox:farm/library-thumbnails` after the
 production tree, with replaced files archived under `_archive/<date>/_library-thumbnails`. A
 failure there fails the run like any other upload.
+
+**Published sound libraries ride along too.** The farm API keeps the libraries Flooder publishes
+(for Chaos and every other app) in `/srv/farm/audio/libraries`, as hard links to generated audio
+under `/srv/farm/assets` that nothing else backs up. Once the folder exists, the same job uploads
+it to `dropbox:farm/published-libraries`, archiving replaced files under
+`_archive/<date>/_published-libraries` and skipping the API's lock and temporary files.
 
 ### One-time activation
 
