@@ -1,6 +1,11 @@
 # Changelog
 
 
+## v1.16.0 - 2026-12-04
+### CHANGED:
+- Back up published sound libraries to Dropbox
+
+
 ## v1.15.1 - 2026-11-28
 ### CHANGED:
 - Stop the Dropbox modtime re-upload loop and batch small-file commits
