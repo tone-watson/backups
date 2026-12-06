@@ -1,6 +1,12 @@
 # Changelog
 
 
+## v1.17.0 - 2026-12-06
+### CHANGED:
+- Capture the mic controller's wheels from sys/hardware's lock
+- Stop capturing the retired TikTok Scraper runtime
+
+
 ## v1.16.1 - 2026-12-06
 ### CHANGED:
 - Docs: farm release now builds; drop the separate farm build step
