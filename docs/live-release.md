@@ -8,13 +8,15 @@ every repository in [release and build](/srv/farm/docs/guides/release-and-build.
 ## Shipping a change
 
 ```bash
-farm release            # in /srv/farm/sys/backups, as for every repository
-farm build backups      # export the new tag into /opt/farm/backups/releases/<version> and switch to it
+farm release            # in /srv/farm/sys/backups: tag the version, then build and deploy it
 ```
 
+The release runs `farm build backups` itself once it is merged: it exports the new
+tag into `/opt/farm/backups/releases/<version>` and switches `current` to it.
 Nothing is installed or restarted: the units are oneshots started by timers, and
 `farm backup` starts the helper fresh each time. `farm build backups --version X.Y.Z`
-switches back to an older release.
+switches back to an older release. Run `farm build backups` by hand only to retry
+a failed build.
 
 ## What runs from the release
 
