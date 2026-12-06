@@ -1,6 +1,11 @@
 # Changelog
 
 
+## v1.16.1 - 2026-12-06
+### CHANGED:
+- Docs: farm release now builds; drop the separate farm build step
+
+
 ## v1.16.0 - 2026-12-04
 ### CHANGED:
 - Back up published sound libraries to Dropbox
