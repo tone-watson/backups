@@ -65,6 +65,11 @@ UPSTREAM_LOCKS = {
     "riffusion": ("requirements.lock",),
     "rave": ("requirements.lock",),
 }
+# Profiles whose lock now lives in their own repository (at its HEAD, top level)
+# instead of the API's deploy/upstream recipes.
+UPSTREAM_LOCK_REPOS = {
+    "hardware": Path("/srv/farm/sys/hardware"),
+}
 
 
 def local_wheels(lock, wheel_root):
@@ -114,11 +119,19 @@ def capture_upstream(repo, revision, destination):
     for profile, wheel_root in UPSTREAM_WHEEL_ROOTS.items():
         artifacts = {}
         locks = {}
+        own_repo = UPSTREAM_LOCK_REPOS.get(profile)
+        if own_repo is not None:
+            lock_repo = own_repo
+            lock_revision = git(own_repo, "rev-parse", "HEAD").decode().strip()
+        else:
+            lock_repo, lock_revision = repo, revision
         for filename in UPSTREAM_LOCKS[profile]:
-
-            prefix = "" if profile == "graphiti" else profile + "/"
-            relative = "deploy/upstream/" + prefix + filename
-            lock = git(repo, "show", revision + ":" + relative)
+            if own_repo is not None:
+                relative = filename
+            else:
+                prefix = "" if profile == "graphiti" else profile + "/"
+                relative = "deploy/upstream/" + prefix + filename
+            lock = git(lock_repo, "show", lock_revision + ":" + relative)
             locks[filename] = hashlib.sha256(lock).hexdigest()
             for source, sha256 in local_wheels(lock, wheel_root):
                 name = source.relative_to(wheel_root).as_posix()
@@ -142,6 +155,7 @@ def capture_upstream(repo, revision, destination):
             directory(target.parent)
             copied += copy_wheel(Path(item["source"]), target, item["sha256"], item["bytes"])
         result[profile] = {"wheel_root": str(wheel_root), "lock_sha256": locks,
+                           "lock_repo": str(lock_repo), "lock_commit": lock_revision,
                            "artifact_count": len(artifacts),
                            "wheel_bytes": sum(item["bytes"] for item in artifacts.values()),
                            "copied_wheels": copied, "reused_wheels": len(artifacts) - copied,

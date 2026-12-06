@@ -414,8 +414,9 @@ keeps a TikTok Scraper wheelhouse. Flooder's HARVEST replaces it.
 
 ### Hardware controller recovery
 
-Capture retains the 18 artifacts in the committed
-`deploy/upstream/hardware/requirements.lock`, including native PyAudio/evdev and
+Capture retains the 18 artifacts in `/srv/farm/sys/hardware`'s committed
+`requirements.lock` (read at that repository's HEAD since the API dropped its
+`deploy/upstream/hardware` recipe on 2026-11-28), including native PyAudio/evdev and
 the preserved packaging payloads. They are copied independently to
 `uv/api/upstream/hardware/wheelhouse/`, keeping the `retained/` subdirectory.
 Restore the source and its existing local changes, Vosk model, OS audio libraries

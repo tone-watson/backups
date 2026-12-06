@@ -78,13 +78,21 @@ class CaptureTests(unittest.TestCase):
             remote = "remote==1.0 --hash=sha256:" + "a" * 64 + "\n"
             prefix = "" if profile == "graphiti" else profile + "/"
             for filename in capture.UPSTREAM_LOCKS[profile]:
-                lock = self.repo / "deploy/upstream" / (prefix + filename)
+                if profile in capture.UPSTREAM_LOCK_REPOS:
+                    lock = self.root / (profile + "-repo") / filename
+                else:
+                    lock = self.repo / "deploy/upstream" / (prefix + filename)
                 lock.parent.mkdir(parents=True, exist_ok=True)
                 lock.write_text(entry if filename == "requirements-overlays.lock"
                                 else "# fixture\n" + entry + remote)
-        subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
-        subprocess.run(["git", "-C", str(self.repo), "add", "."], check=True)
-        subprocess.run(["git", "-C", str(self.repo), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "fixture"], check=True)
+        own_repos = {name: self.root / (name + "-repo") for name in capture.UPSTREAM_LOCK_REPOS}
+        patcher = mock.patch.dict(capture.UPSTREAM_LOCK_REPOS, own_repos, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        for git_repo in (self.repo, *own_repos.values()):
+            subprocess.run(["git", "init", "-q", str(git_repo)], check=True)
+            subprocess.run(["git", "-C", str(git_repo), "add", "."], check=True)
+            subprocess.run(["git", "-C", str(git_repo), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "fixture"], check=True)
 
     def commit(self):
         subprocess.run(["git", "-C", str(self.repo), "add", "."], check=True)
@@ -191,6 +199,8 @@ class CaptureTests(unittest.TestCase):
             self.assertEqual(item["artifact_count"], 1)
             self.assertEqual(item["copied_wheels"], 1)
             self.assertEqual(item["artifacts"][0]["locks"], list(capture.UPSTREAM_LOCKS[profile]))
+            own_repo = capture.UPSTREAM_LOCK_REPOS.get(profile)
+            self.assertEqual(item["lock_repo"], str(own_repo or self.repo))
             target = self.destination / "upstream" / profile / "wheelhouse" / item["artifacts"][0]["filename"]
             self.assertEqual(target.read_bytes(), source.read_bytes())
             self.assertNotEqual(target.stat().st_ino, source.stat().st_ino)
