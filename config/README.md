@@ -12,7 +12,7 @@ complete: the off-box sync already carries the irreplaceable **bytes**
 | farm systemd units | locally-defined `/etc/systemd/system/*.{service,timer}` and their drop-in directories (not vendor symlinks) | `systemd/` |
 | crontabs | `crontab -l` for the owner + root | `crontab/` |
 | API uv recovery | committed API and upstream runtime recipes + accepted API receipt, lock and 147 wheel files | `uv/api/` |
-| ComfyUI / Stable Diffusion / Graphiti / ACE-Step / LivePortrait / Flood Map / TikTok / Hardware / Noise Agent / InstantMesh / Riffusion / RAVE uv recovery | hash-verified local wheels referenced by the committed upstream locks; both Graphiti profiles share one wheel bundle | `uv/api/upstream/` |
+| ComfyUI / Stable Diffusion / Graphiti / ACE-Step / LivePortrait / Flood Map / Hardware / Noise Agent / InstantMesh / Riffusion / RAVE uv recovery | hash-verified local wheels referenced by the committed upstream locks; both Graphiti profiles share one wheel bundle | `uv/api/upstream/` |
 | Stable Diffusion service credential | exact `/srv/farm/private/stable-diffusion/service.env` file | `private/stable-diffusion/service.env` |
 | OS packages (recipe) | `apt list --installed` | `apt-list.txt` |
 | provenance | `/usr/local/bin/farm` symlink, capture manifest | `farm-symlink.txt`, `manifest.json` |
@@ -166,7 +166,7 @@ export cannot appear current. The reviewed uv artifacts and installed service
 overrides define runtime recovery.
 
 The same capture preserves the local wheels required by the committed ComfyUI,
-Stable Diffusion, Graphiti, ACE-Step, LivePortrait, Flood Map, TikTok Scraper,
+Stable Diffusion, Graphiti, ACE-Step, LivePortrait, Flood Map,
 Hardware, Noise Agent, InstantMesh, Riffusion and RAVE locks. These
 include recovered native extensions, preserved editable-installation wheels
 and ACE-Step's retained
@@ -178,7 +178,6 @@ accepted source roots are
 `/srv/farm/.uv/migrations/2026-10-03-ace-step/wheels`,
 `/srv/farm/.uv/migrations/2026-10-03-live-portrait/wheels`,
 `/srv/farm/.uv/migrations/2026-10-03-flood-map/wheels`,
-`/srv/farm/.uv/migrations/2026-10-03-tiktok-scraper/wheels`,
 `/srv/farm/.uv/migrations/2026-10-03-hardware/wheels`,
 `/srv/farm/.uv/migrations/2026-10-03-noise-agent/wheels`,
 `/srv/farm/.uv/migrations/2026-10-03-instantmesh/wheels`,
@@ -410,7 +409,8 @@ replacement is part of snapshot capture.
 
 ### TikTok Scraper recovery
 
-Capture retains the 13 artifacts in the committed `deploy/upstream/tiktok-scraper/requirements.lock`, including the recovered Playwright driver payload, under `uv/api/upstream/tiktok-scraper/wheelhouse/`. Restore the source separately and follow the API-owned deployment guide. This wheelhouse does not contain Chromium or establish browser/TikTok acceptance; retain the original Conda runtime until those checks pass.
+Retired 2026-12-06. The scraper, its recipe and its wheels were removed, so capture no longer
+keeps a TikTok Scraper wheelhouse. Flooder's HARVEST replaces it.
 
 ### Hardware controller recovery
 

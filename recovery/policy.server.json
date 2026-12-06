@@ -96,7 +96,6 @@
     "/srv/farm/code/store/node_modules",
     "/srv/farm/code/test/back/node_modules",
     "/srv/farm/code/test/front/node_modules",
-    "/srv/farm/code/tiktok-scraper/.venv",
     "/srv/farm/code/voxcpm/.venv",
     "/srv/farm/miniconda3/envs",
     "/srv/farm/miniconda3/lib",
