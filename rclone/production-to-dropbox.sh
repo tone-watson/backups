@@ -26,6 +26,8 @@ DEST="${DEST_ROOT}/production"
 THUMBNAILS_DEST="${DEST_ROOT}/library-thumbnails"
 PUBLISHED_SRC="/srv/farm/audio/libraries"
 PUBLISHED_DEST="${DEST_ROOT}/published-libraries"
+# Rebuilt every run as hard links (library_backup.py); on the same filesystem as the libraries.
+LIBRARY_STAGE="/srv/farm/tmp/library-backup"
 ARCHIVE="${DEST_ROOT}/_archive/$(date +%Y-%m-%d)"
 LOG="/var/log/farm-dropbox-sync.log"
 STAMP="/srv/farm/logs/farm-dropbox-sync.stamp"
@@ -63,12 +65,28 @@ if [ -d "$THUMBNAILS_SRC" ]; then
 fi
 
 # Published libraries (sys/api docs/libraries) hold the sounds Flooder publishes for Chaos and
-# every other app, as hard links to generated audio under /srv/farm/assets, which nothing else
-# backs up. The API creates the folder on first publish; skip until it exists.
+# every other app, as hard links to their originals elsewhere on the farm (generated takes under
+# /srv/farm/assets, sample folders a library follows), which nothing else backs up. The same
+# audio can sit in several libraries, so the upload holds each sound once, by content:
+# library_backup.py stages objects/<sha256> and each library's library.json, leaving out sounds
+# whose original is in the production tree the upload above already holds. --track-renames
+# moves what Dropbox already has into place instead of uploading it again. A big new library
+# can take longer than one run's budget: hitting the time limit skips the rest to the next run
+# (the heartbeat waits) instead of failing. The API creates the folder on first publish; skip
+# until it exists.
 if [ -d "$PUBLISHED_SRC" ]; then
-    run_dropbox_upload 2h "$PUBLISHED_SRC" "$PUBLISHED_DEST" \
-        --exclude "/.lock" --exclude "**/.library.json.tmp" \
-        --backup-dir "${ARCHIVE}/_published-libraries"
+    python3 "${SCRIPT_DIR}/library_backup.py" stage "$PUBLISHED_SRC" "$LIBRARY_STAGE" --production "$SRC"
+    if run_dropbox_upload 2h "$LIBRARY_STAGE" "$PUBLISHED_DEST" \
+        --backup-dir "${ARCHIVE}/_published-libraries" --track-renames; then
+        :
+    else
+        status=$?
+        if [ "$status" -ne 124 ] && [ "$status" -ne 137 ]; then
+            exit "$status"
+        fi
+        DROPBOX_UPLOAD_SKIPPED=1
+        echo "WARNING: the libraries upload reached its time limit; the next run continues it"
+    fi
 fi
 
 if [ "$DROPBOX_UPLOAD_SKIPPED" -eq 1 ]; then

@@ -43,12 +43,14 @@ class DropboxUploadTests(unittest.TestCase):
         self.source = self.root / "source"
         self.source.mkdir()
         (self.source / "snapshot.db").write_text("test fixture")
-        for name in ("dropbox-common.sh", "production-to-dropbox.sh", "databases-to-dropbox.sh"):
+        for name in ("dropbox-common.sh", "production-to-dropbox.sh", "databases-to-dropbox.sh",
+                     "library_backup.py"):
             script = (HERE / name).read_text()
             for old, new in {
                 "/srv/farm/logs/farm-dropbox-upload.lock": str(self.lock),
                 "/srv/farm/assets/images/library": str(self.root / "thumbnails"),
                 "/srv/farm/audio/libraries": str(self.root / "published"),
+                "/srv/farm/tmp/library-backup": str(self.root / "stage"),
                 "/srv/farm/production": str(self.source),
                 "/var/backups/data/databases": str(self.source),
                 "/var/log/farm-dropbox-sync.log": str(self.root / "production.log"),
@@ -77,6 +79,9 @@ upload_pass = '--dropbox-batch-mode' in sys.argv
 prefix = 'TEST_ASYNC_' if upload_pass and 'TEST_ASYNC_EXIT' in os.environ else 'TEST_UPLOAD_'
 sys.stderr.write(os.environ.get(prefix + 'OUTPUT', ''))
 record('end')
+# One source can be given its own exit code (the libraries upload past its time limit).
+if os.environ.get('TEST_SOURCE') == sys.argv[2]:
+    raise SystemExit(int(os.environ['TEST_SOURCE_EXIT']))
 raise SystemExit(int(os.environ.get(prefix + 'EXIT', '0')))
 """)
         self.make_executable("redis-cli", """#!/usr/bin/python3
@@ -102,11 +107,13 @@ Path(sys.argv[2]).write_text('fake redis snapshot')
             proc.communicate(timeout=5)
 
     def launch(self, command, job, seconds="0.1", exit_code="0", output="",
-               async_exit=None, async_output=""):
+               async_exit=None, async_output="", source_exit=None):
         env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}",
                    TEST_EVENTS=str(self.events), TEST_JOB=job,
                    TEST_UPLOAD_SECONDS=seconds, TEST_UPLOAD_EXIT=exit_code,
                    TEST_UPLOAD_OUTPUT=output)
+        if source_exit is not None:
+            env.update(TEST_SOURCE=source_exit[0], TEST_SOURCE_EXIT=source_exit[1])
         if async_exit is not None:
             env.update(TEST_ASYNC_EXIT=async_exit, TEST_ASYNC_OUTPUT=async_output)
         proc = subprocess.Popen(command, env=env, text=True, stdout=subprocess.PIPE,
@@ -194,11 +201,28 @@ Path(sys.argv[2]).write_text('fake redis snapshot')
         self.assertEqual(len(starts), 4)
         for published in starts[2:]:
             self.assertEqual(published[1:3],
-                             [str(self.root / "published"), "dropbox:farm/published-libraries"])
+                             [str(self.root / "stage"), "dropbox:farm/published-libraries"])
             archive = published[published.index("--backup-dir") + 1]
             self.assertTrue(archive.startswith("dropbox:farm/_archive/"))
             self.assertTrue(archive.endswith("/_published-libraries"))
-            self.assertIn("/.lock", published)
+            self.assertIn("--track-renames", published)
+        self.assertTrue((self.root / "stage" / "libraries" / "0123456789abcdef0123456789abcdef"
+                         / "library.json").is_file(), "the upload sends the staged libraries")
+
+    def test_a_libraries_upload_past_its_time_limit_waits_for_the_next_run(self):
+        library = self.root / "published" / "0123456789abcdef0123456789abcdef"
+        library.mkdir(parents=True)
+        (library / "library.json").write_text('{"sounds": []}')
+        stage = str(self.root / "stage")
+        output = self.finish(self.script("production-to-dropbox.sh", "production",
+                                         source_exit=(stage, "124")))
+        self.assertIn("the next run continues it", output)
+        self.assertFalse((self.root / "production.stamp").exists(), "the heartbeat waits")
+        self.events.unlink()
+        self.finish(self.script("production-to-dropbox.sh", "production",
+                                source_exit=(stage, "2")), expected=2)
+        self.finish(self.script("production-to-dropbox.sh", "production",
+                                source_exit=(str(self.source), "124")), expected=124)
 
     def test_library_thumbnails_get_their_own_upload_once_the_folder_exists(self):
         self.finish(self.script("production-to-dropbox.sh", "production"))

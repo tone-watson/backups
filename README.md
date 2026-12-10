@@ -11,7 +11,7 @@ This component handles the **big, irreplaceable creative work** and **offsite** 
 | Databases (`/data/databases`) | local `/var/backups`, daily | **`sys/dbops`** |
 | Creative work (`/srv/farm/production`, 138 GB) → Dropbox | offsite | **this repo** (`rclone/`) |
 | Library thumbnails (`/srv/farm/assets/images/library`) → Dropbox | offsite, same job | **this repo** (`rclone/`) |
-| Published sound libraries (`/srv/farm/audio/libraries`) → Dropbox | offsite, same job | **this repo** (`rclone/`) |
+| Published sound libraries (`/srv/farm/audio/libraries`, each sound once) → Dropbox | offsite, same job | **this repo** (`rclone/`) |
 | Config-as-code snapshot (box identity) | local `/var/backups/config-snapshot`, daily | **`config/`** (`config/snapshot.sh`) |
 | External-drive disaster recovery | prepared; real-drive acceptance pending | [`recovery/README.md`](recovery/README.md), [`recovery/RESTORE.md`](recovery/RESTORE.md) |
 
@@ -35,11 +35,36 @@ up. Once it exists, the same job uploads it to `dropbox:farm/library-thumbnails`
 production tree, with replaced files archived under `_archive/<date>/_library-thumbnails`. A
 failure there fails the run like any other upload.
 
-**Published sound libraries ride along too.** The farm API keeps the libraries Flooder publishes
-(for Chaos and every other app) in `/srv/farm/audio/libraries`, as hard links to generated audio
-under `/srv/farm/assets` that nothing else backs up. Once the folder exists, the same job uploads
-it to `dropbox:farm/published-libraries`, archiving replaced files under
-`_archive/<date>/_published-libraries` and skipping the API's lock and temporary files.
+**Published sound libraries ride along too, one copy of each sound.** The farm API keeps the
+libraries Flooder publishes (for Chaos and every other app) in `/srv/farm/audio/libraries`, as hard
+links to their originals elsewhere on the farm: generated takes under `/srv/farm/assets`, and the
+sample folders a library follows (`/srv/farm/audio/samples/...`), which nothing else backs up. The
+same audio can sit in a folder, in its library and in other libraries, so the upload holds each
+sound once, by its content (decided 2026-12-10). `rclone/library_backup.py stage` rebuilds
+`/srv/farm/tmp/library-backup` every run as hard links (no extra disk, a fraction of a second):
+
+- `objects/<first 2>/<sha256>.<ext>`: each sound's audio once (a sound's id is its SHA-256);
+- `libraries/<library id>/library.json`: each library, naming every sound's id, file and origin.
+
+A sound whose original is the same file in `/srv/farm/production` is left out: the production
+upload above holds it (a file production's excludes might skip, or one Syncthing has since
+replaced, is kept). The job uploads the staging tree to `dropbox:farm/published-libraries`, archiving
+replaced files under `_archive/<date>/_published-libraries`, with `--track-renames` so what Dropbox
+already holds moves into place instead of uploading again. A big new library (a 20 GB sample
+folder is about 6 hours at the 1 MiB/s budget) can outlast one run's 2-hour budget: hitting the
+time limit leaves the rest to the next run and holds the heartbeat back, instead of failing.
+
+To restore the libraries, download `dropbox:farm/published-libraries`, restore the production
+tree first, then rebuild `/srv/farm/audio/libraries` (it never replaces a sound already there and
+lists any it found nowhere):
+
+```bash
+rclone copy dropbox:farm/published-libraries /srv/farm/tmp/libraries-restore
+/usr/bin/python3 rclone/library_backup.py restore /srv/farm/tmp/libraries-restore /srv/farm/audio/libraries --production /srv/farm/production
+```
+
+Restored sounds are copies of the originals, not links to them (their originals come back
+separately); the API reads them the same.
 
 ### One-time activation
 
