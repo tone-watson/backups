@@ -1,6 +1,11 @@
 # Changelog
 
 
+## v1.18.0 - 2026-12-10
+### CHANGED:
+- Back up each published library's sounds once, by content
+
+
 ## v1.17.0 - 2026-12-06
 ### CHANGED:
 - Capture the mic controller's wheels from sys/hardware's lock
